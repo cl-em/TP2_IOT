@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:mes_taches/etat/taches_vm.dart';
 import 'package:mes_taches/modele/taches.dart';
+import 'package:provider/provider.dart';
 
-int _compteurId = 0;
-
-/// Écran de création ou de modification d'une tâche.
+/// Écran de création (C1) ou de modification (bonus E3) d'une tâche.
+///
+/// L'enregistrement passe par [TachesViewModel] : le formulaire ne se ferme
+/// qu'après confirmation du service (`201` ou `200`). En cas de refus (`400`)
+/// ou d'échec réseau/serveur, il reste ouvert avec toutes les saisies intactes
+/// et affiche le message d'erreur dans une [SnackBar].
 class EcranFormulaire extends StatefulWidget {
   const EcranFormulaire({super.key, this.tacheExistante, this.dateReference});
 
@@ -29,11 +34,18 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
 
   // Type d'échéance sélectionné : 0 = aucune, 1 = date précise, 2 = hebdomadaire
   int _typeEcheance = 0;
+  bool _enregistrementEnCours = false;
 
   DateTime get _aujourdhuiRef {
     final now = widget.dateReference ?? DateTime.now();
     return DateTime(now.year, now.month, now.day);
   }
+
+  DateTime? get _dateInitialeExistante =>
+      switch (widget.tacheExistante?.echeance) {
+        DatePrecise(:final date) => DateTime(date.year, date.month, date.day),
+        _ => null,
+      };
 
   @override
   void initState() {
@@ -84,7 +96,8 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
     }
   }
 
-  void _enregistrer() {
+  Future<void> _enregistrer() async {
+    if (_enregistrementEnCours) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -101,29 +114,38 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
       _ => const Echeance.aucune(),
     };
 
+    setState(() => _enregistrementEnCours = true);
+
+    final vm = context.read<TachesViewModel>();
     final tExistante = widget.tacheExistante;
-    final Tache resultat;
+    final String? erreur;
     if (tExistante != null) {
-      resultat = tExistante.copierAvec(
+      final modifiee = tExistante.copierAvec(
         titre: titreNettoye,
         priorite: _priorite,
         echeance: echeanceFinale,
         note: noteNettoyee,
       );
+      erreur = await vm.modifierTache(modifiee);
     } else {
-      final nouveauId =
-          't_${DateTime.now().microsecondsSinceEpoch}_${_compteurId++}';
-      resultat = Tache(
-        id: nouveauId,
+      erreur = await vm.creerTache(
         titre: titreNettoye,
         priorite: _priorite,
         echeance: echeanceFinale,
         note: noteNettoyee,
-        faite: false,
       );
     }
 
-    Navigator.of(context).pop(resultat);
+    if (!mounted) return;
+    if (erreur != null) {
+      setState(() => _enregistrementEnCours = false);
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(erreur)));
+      return;
+    }
+
+    Navigator.of(context).pop(true);
   }
 
   @override
@@ -134,7 +156,10 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
       appBar: AppBar(
         title: Text(estModification ? 'Modifier la tâche' : 'Nouvelle tâche'),
         actions: [
-          TextButton(onPressed: _enregistrer, child: const Text('Enregistrer')),
+          TextButton(
+            onPressed: _enregistrementEnCours ? null : _enregistrer,
+            child: const Text('Enregistrer'),
+          ),
         ],
       ),
       body: SingleChildScrollView(
@@ -151,6 +176,7 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                   // Champ Titre
                   TextFormField(
                     controller: _titreController,
+                    enabled: !_enregistrementEnCours,
                     decoration: const InputDecoration(
                       labelText: 'Titre *',
                       hintText: 'Que devez-vous accomplir ?',
@@ -198,9 +224,11 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                           )
                           .toList(),
                       selected: {_priorite},
-                      onSelectionChanged: (nouveauSet) {
-                        setState(() => _priorite = nouveauSet.first);
-                      },
+                      onSelectionChanged: _enregistrementEnCours
+                          ? null
+                          : (nouveauSet) {
+                              setState(() => _priorite = nouveauSet.first);
+                            },
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -213,7 +241,10 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                   const SizedBox(height: 8),
                   FormField<DateTime?>(
                     initialValue: _dateChoisie,
-                    validator: (val) {
+                    validator: (_) {
+                      if (_typeEcheance == 2) {
+                        return 'Le service REST ne prend pas en charge les échéances hebdomadaires.';
+                      }
                       if (_typeEcheance == 1) {
                         if (_dateChoisie == null) {
                           return 'Veuillez choisir une date.';
@@ -224,7 +255,8 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                           _dateChoisie!.month,
                           _dateChoisie!.day,
                         );
-                        if (dateChoisieCal.isBefore(dateRef)) {
+                        if (dateChoisieCal.isBefore(dateRef) &&
+                            dateChoisieCal != _dateInitialeExistante) {
                           return 'La date ne peut pas être passée.';
                         }
                       }
@@ -242,14 +274,16 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                               ChoiceChip(
                                 label: const Text('Aucune'),
                                 selected: _typeEcheance == 0,
-                                onSelected: (sel) {
-                                  if (sel) {
-                                    setState(() {
-                                      _typeEcheance = 0;
-                                    });
-                                    field.didChange(null);
-                                  }
-                                },
+                                onSelected: _enregistrementEnCours
+                                    ? null
+                                    : (sel) {
+                                        if (sel) {
+                                          setState(() {
+                                            _typeEcheance = 0;
+                                          });
+                                          field.didChange(null);
+                                        }
+                                      },
                               ),
                               ChoiceChip(
                                 label: Text(
@@ -258,15 +292,17 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                                       : 'Choisir une date',
                                 ),
                                 selected: _typeEcheance == 1,
-                                onSelected: (sel) {
-                                  if (sel) {
-                                    _choisirDate().then((_) {
-                                      if (mounted) {
-                                        field.didChange(_dateChoisie);
-                                      }
-                                    });
-                                  }
-                                },
+                                onSelected: _enregistrementEnCours
+                                    ? null
+                                    : (sel) {
+                                        if (sel) {
+                                          _choisirDate().then((_) {
+                                            if (mounted) {
+                                              field.didChange(_dateChoisie);
+                                            }
+                                          });
+                                        }
+                                      },
                               ),
                               if (_typeEcheance == 2 &&
                                   _jourHebdoChoisi != null)
@@ -283,24 +319,28 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                                 IconButton(
                                   icon: const Icon(Icons.edit_calendar),
                                   tooltip: 'Changer la date',
-                                  onPressed: () {
-                                    _choisirDate().then((_) {
-                                      if (mounted) {
-                                        field.didChange(_dateChoisie);
-                                      }
-                                    });
-                                  },
+                                  onPressed: _enregistrementEnCours
+                                      ? null
+                                      : () {
+                                          _choisirDate().then((_) {
+                                            if (mounted) {
+                                              field.didChange(_dateChoisie);
+                                            }
+                                          });
+                                        },
                                 ),
                                 IconButton(
                                   icon: const Icon(Icons.clear),
                                   tooltip: 'Supprimer l’échéance',
-                                  onPressed: () {
-                                    setState(() {
-                                      _typeEcheance = 0;
-                                      _dateChoisie = null;
-                                    });
-                                    field.didChange(null);
-                                  },
+                                  onPressed: _enregistrementEnCours
+                                      ? null
+                                      : () {
+                                          setState(() {
+                                            _typeEcheance = 0;
+                                            _dateChoisie = null;
+                                          });
+                                          field.didChange(null);
+                                        },
                                 ),
                               ],
                             ],
@@ -324,6 +364,7 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                   // Champ Note
                   TextFormField(
                     controller: _noteController,
+                    enabled: !_enregistrementEnCours,
                     maxLines: 4,
                     decoration: const InputDecoration(
                       labelText: 'Note (facultative)',
@@ -346,8 +387,16 @@ class _EcranFormulaireState extends State<EcranFormulaire> {
                     child: SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
-                        onPressed: _enregistrer,
-                        icon: const Icon(Icons.save),
+                        onPressed: _enregistrementEnCours ? null : _enregistrer,
+                        icon: _enregistrementEnCours
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.save),
                         label: Text(
                           estModification ? 'Mettre à jour' : 'Créer la tâche',
                         ),

@@ -1,79 +1,76 @@
 import 'package:flutter/material.dart';
 import 'package:mes_taches/ecrans/ecran_formulaire.dart';
+import 'package:mes_taches/etat/taches_vm.dart';
 import 'package:mes_taches/modele/taches.dart';
 import 'package:mes_taches/widgets/detail_tache_contenu.dart';
+import 'package:provider/provider.dart';
 
-/// Écran complet de consultation et d'action sur une tâche (utilisé en vue mobile).
-class EcranDetail extends StatefulWidget {
-  const EcranDetail({
-    required this.tache,
-    required this.aujourdhui,
-    required this.onBasculerFait,
-    required this.onModifier,
-    required this.onSupprimer,
-    super.key,
-  });
+/// Écran de consultation et d'action sur une tâche (vue mobile).
+///
+/// Ne stocke aucune copie locale de la tâche : il ne reçoit que [idTache] et
+/// observe la tâche correspondante dans le [TachesViewModel] partagé (B3).
+class EcranDetail extends StatelessWidget {
+  const EcranDetail({required this.idTache, this.aujourdhui, super.key});
 
-  /// La tâche affichée.
-  final Tache tache;
+  /// Identifiant de la tâche à afficher.
+  final String idTache;
 
-  /// Date de référence pour déterminer le retard.
-  final DateTime aujourdhui;
+  /// Date de référence pour déterminer le retard (défaut : maintenant).
+  final DateTime? aujourdhui;
 
-  /// Rappelé pour basculer l'état fait / à faire.
-  final VoidCallback onBasculerFait;
-
-  /// Rappelé pour enregistrer une tâche modifiée.
-  final void Function(Tache tache) onModifier;
-
-  /// Rappelé pour supprimer la tâche.
-  final void Function(String id) onSupprimer;
-
-  @override
-  State<EcranDetail> createState() => _EcranDetailState();
-}
-
-class _EcranDetailState extends State<EcranDetail> {
-  late Tache _tacheCourante;
-
-  @override
-  void initState() {
-    super.initState();
-    _tacheCourante = widget.tache;
+  Future<void> _basculerFait(BuildContext context) async {
+    final erreur = await context.read<TachesViewModel>().basculerTache(idTache);
+    if (erreur != null && context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(erreur)));
+    }
   }
 
-  Future<void> _ouvrirModification() async {
-    final modifiee = await Navigator.of(context).push<Tache>(
+  Future<void> _ouvrirModification(
+    BuildContext context,
+    Tache tache,
+    DateTime dateRef,
+  ) async {
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => EcranFormulaire(
-          tacheExistante: _tacheCourante,
-          dateReference: widget.aujourdhui,
-        ),
+        builder: (_) =>
+            EcranFormulaire(tacheExistante: tache, dateReference: dateRef),
       ),
     );
-
-    if (modifiee != null && mounted) {
-      setState(() => _tacheCourante = modifiee);
-      widget.onModifier(modifiee);
-    }
   }
 
-  void _basculerEtFermer() {
-    widget.onBasculerFait();
-    if (mounted) {
-      Navigator.of(context).pop();
+  Future<void> _supprimer(BuildContext context) async {
+    final erreur = await context.read<TachesViewModel>().supprimerTache(
+      idTache,
+    );
+    if (!context.mounted) return;
+    if (erreur != null) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(content: Text(erreur)));
+      return;
     }
-  }
-
-  void _supprimerEtFermer() {
-    widget.onSupprimer(_tacheCourante.id);
-    if (mounted) {
-      Navigator.of(context).pop();
-    }
+    Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
+    final dateRef = aujourdhui ?? DateTime.now();
+    final tache = context.select<TachesViewModel, Tache?>(
+      (vm) => vm.tacheParId(idTache),
+    );
+    final enCours = context.select<TachesViewModel, bool>(
+      (vm) => vm.operationEnCours(idTache),
+    );
+
+    if (tache == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Détail de la tâche')),
+        body: const Center(child: Text('Tâche introuvable.')),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Détail de la tâche'),
@@ -81,21 +78,24 @@ class _EcranDetailState extends State<EcranDetail> {
           IconButton(
             icon: const Icon(Icons.edit_outlined),
             tooltip: 'Modifier',
-            onPressed: _ouvrirModification,
+            onPressed: enCours
+                ? null
+                : () => _ouvrirModification(context, tache, dateRef),
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
             tooltip: 'Supprimer',
-            onPressed: _supprimerEtFermer,
+            onPressed: enCours ? null : () => _supprimer(context),
           ),
         ],
       ),
       body: DetailTacheContenu(
-        tache: _tacheCourante,
-        aujourdhui: widget.aujourdhui,
-        onBasculerFait: _basculerEtFermer,
-        onModifier: _ouvrirModification,
-        onSupprimer: _supprimerEtFermer,
+        tache: tache,
+        aujourdhui: dateRef,
+        enCours: enCours,
+        onBasculerFait: () => _basculerFait(context),
+        onModifier: () => _ouvrirModification(context, tache, dateRef),
+        onSupprimer: () => _supprimer(context),
       ),
     );
   }

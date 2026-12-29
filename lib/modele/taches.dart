@@ -178,6 +178,46 @@ Priorite? prioriteDepuisCode(String code) => switch (code) {
   _ => null,
 };
 
+String _codeDepuisPriorite(Priorite priorite) => switch (priorite) {
+  Priorite.basse => 'low',
+  Priorite.normale => 'normal',
+  Priorite.haute => 'high',
+};
+
+String _formaterDateIso(DateTime date) {
+  final annee = date.year.toString().padLeft(4, '0');
+  final mois = date.month.toString().padLeft(2, '0');
+  final jour = date.day.toString().padLeft(2, '0');
+  return '$annee-$mois-$jour';
+}
+
+/// Convertit une [Tache] en document JSON au format du service REST (§ 4.1).
+///
+/// Contient `id`, `title`, `priority` et `done`, ainsi que `due` (`AAAA-MM-JJ`)
+/// si l'échéance est une [DatePrecise] et `note` si la tâche possède une note.
+/// Lève une [ArgumentError] pour une échéance [Hebdomadaire], que le service
+/// REST ne prend pas en charge.
+Map<String, Object?> tacheVersJson(Tache tache) {
+  final String? due = switch (tache.echeance) {
+    SansEcheance() => null,
+    DatePrecise(:final date) => _formaterDateIso(date),
+    Hebdomadaire() => throw ArgumentError.value(
+      tache.echeance,
+      'tache',
+      'Le service REST ne connaît pas les échéances hebdomadaires.',
+    ),
+  };
+
+  return <String, Object?>{
+    'id': tache.id,
+    'title': tache.titre,
+    'priority': _codeDepuisPriorite(tache.priorite),
+    'done': tache.faite,
+    'due': ?due,
+    'note': ?tache.note,
+  };
+}
+
 /// Construit une [Tache] à partir d'un objet JSON représenté par une [Map].
 ///
 /// Lève une [FormatException] si le format, les types ou les valeurs sont invalides.

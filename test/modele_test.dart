@@ -428,4 +428,93 @@ void main() {
       ]);
     });
   });
+
+  group('tacheVersJson (TP 2 · § 4.1 & D1)', () {
+    test('produit le JSON attendu sans clés facultatives quand sans échéance ni note', () {
+      final tache = Tache(
+        id: 't1',
+        titre: 'Installer Flutter',
+        priorite: Priorite.haute,
+        faite: true,
+      );
+
+      final json = tacheVersJson(tache);
+      expect(json, {
+        'id': 't1',
+        'title': 'Installer Flutter',
+        'priority': 'high',
+        'done': true,
+      });
+      expect(json.containsKey('due'), isFalse);
+      expect(json.containsKey('note'), isFalse);
+    });
+
+    test('inclut due au format AAAA-MM-JJ (avec zéros initiaux) et note lorsqu’elles sont présentes', () {
+      final tache = Tache(
+        id: 't4',
+        titre: 'Appeler le dentiste',
+        priorite: Priorite.basse,
+        echeance: Echeance.date(DateTime(2027, 3, 5, 16, 45)),
+        note: 'Cabinet du centre-ville',
+        faite: false,
+      );
+
+      expect(tacheVersJson(tache), {
+        'id': 't4',
+        'title': 'Appeler le dentiste',
+        'priority': 'low',
+        'done': false,
+        'due': '2027-03-05',
+        'note': 'Cabinet du centre-ville',
+      });
+    });
+
+    test('aller-retour tacheDepuisJson(tacheVersJson(t)) redonne une tâche égale avec et sans échéance et note', () {
+      final echantillon = [
+        Tache(
+          id: 't1',
+          titre: 'Minimale',
+          priorite: Priorite.normale,
+          faite: false,
+        ),
+        Tache(
+          id: 't2',
+          titre: 'Avec note accentuée : éàèùç',
+          priorite: Priorite.haute,
+          note: 'Vérifier UTF-8 et immuabilité',
+          faite: true,
+        ),
+        Tache(
+          id: 't3',
+          titre: 'Avec échéance seule',
+          priorite: Priorite.basse,
+          echeance: Echeance.date(DateTime(2026, 11, 2)),
+          faite: false,
+        ),
+        Tache(
+          id: 't4',
+          titre: 'Complète avec échéance et note',
+          priorite: Priorite.haute,
+          echeance: Echeance.date(DateTime(2028, 2, 29)),
+          note: 'Année bissextile',
+          faite: false,
+        ),
+      ];
+
+      for (final originale in echantillon) {
+        final reconstruite = tacheDepuisJson(tacheVersJson(originale));
+        expect(reconstruite, equals(originale));
+      }
+    });
+
+    test('lève une ArgumentError pour une tâche à échéance hebdomadaire', () {
+      final hebdo = Tache(
+        id: 't_hebdo',
+        titre: 'Réunion hebdomadaire',
+        echeance: Echeance.hebdomadaire(1),
+      );
+
+      expect(() => tacheVersJson(hebdo), throwsArgumentError);
+    });
+  });
 }

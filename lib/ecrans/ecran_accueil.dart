@@ -1,214 +1,168 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:mes_taches/donnees/exemples.dart';
 import 'package:mes_taches/ecrans/ecran_detail.dart';
 import 'package:mes_taches/ecrans/ecran_formulaire.dart';
+import 'package:mes_taches/etat/etat_taches.dart';
+import 'package:mes_taches/etat/taches_vm.dart';
 import 'package:mes_taches/modele/taches.dart';
 import 'package:mes_taches/widgets/detail_tache_contenu.dart';
 import 'package:mes_taches/widgets/tuile_tache.dart';
+import 'package:provider/provider.dart';
 
-/// Filtres disponibles pour la liste des tâches.
-enum FiltreTaches {
-  toutes('Toutes'),
-  aFaire('À faire'),
-  faites('Faites');
-
-  const FiltreTaches(this.libelle);
-  final String libelle;
-}
-
-/// Critères de tri disponibles.
-enum TriTaches {
-  defaut('Ordre par défaut'),
-  priorite('Priorité'),
-  echeance('Échéance'),
-  titre('Titre');
-
-  const TriTaches(this.libelle);
-  final String libelle;
-}
+export 'package:mes_taches/etat/etat_taches.dart' show FiltreTaches, TriTaches;
 
 /// Écran principal de l'application « Mes tâches ».
-class EcranAccueil extends StatefulWidget {
-  const EcranAccueil({super.key, this.tachesInitiales, this.aujourdhui});
-
-  /// Tâches injectées (utile pour les tests), sinon chargées depuis les exemples.
-  final List<Tache>? tachesInitiales;
+///
+/// [StatelessWidget] pur : aucune requête HTTP n'est déclenchée dans [build]
+/// et aucune copie de la liste des tâches ne vit dans l'écran. Toutes les
+/// données et actions passent par le [TachesViewModel] fourni via `provider`.
+class EcranAccueil extends StatelessWidget {
+  const EcranAccueil({super.key, this.aujourdhui});
 
   /// Date de référence injectée (défaut : maintenant).
   final DateTime? aujourdhui;
 
-  @override
-  State<EcranAccueil> createState() => _EcranAccueilState();
-}
+  void _afficherErreur(BuildContext context, String message) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
 
-class _EcranAccueilState extends State<EcranAccueil> {
-  late List<Tache> _taches;
-  FiltreTaches _filtreActif = FiltreTaches.toutes;
-  TriTaches _triActif = TriTaches.defaut;
-  String? _idTacheSelectionnee;
-
-  DateTime get _aujourdhui => widget.aujourdhui ?? DateTime.now();
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.tachesInitiales != null) {
-      _taches = List<Tache>.from(widget.tachesInitiales!);
-    } else {
-      final decodage = jsonDecode(tachesExempleJson) as List<dynamic>;
-      _taches = decodage
-          .map((e) => tacheDepuisJson(e as Map<String, Object?>))
-          .toList();
+  Future<void> _basculerTache(BuildContext context, String id) async {
+    final erreur = await context.read<TachesViewModel>().basculerTache(id);
+    if (erreur != null && context.mounted) {
+      _afficherErreur(context, erreur);
     }
   }
 
-  void _basculerTache(String id) {
-    setState(() {
-      final index = _taches.indexWhere((t) => t.id == id);
-      if (index != -1) {
-        final t = _taches[index];
-        _taches[index] = t.copierAvec(faite: !t.faite);
+  Future<bool> _confirmerSuppressionListe(
+    BuildContext context,
+    String id,
+  ) async {
+    final vm = context.read<TachesViewModel>();
+    if (vm.operationEnCours(id)) return false;
+    final erreur = await vm.supprimerTache(id);
+    if (erreur != null) {
+      if (context.mounted) {
+        _afficherErreur(context, erreur);
       }
-    });
+      return false;
+    }
+    return true;
   }
 
-  void _ajouterTache(Tache nouvelleTache) {
-    setState(() {
-      _taches.add(nouvelleTache);
-      _idTacheSelectionnee = nouvelleTache.id;
-    });
-  }
-
-  void _modifierTache(Tache tacheModifiee) {
-    setState(() {
-      final index = _taches.indexWhere((t) => t.id == tacheModifiee.id);
-      if (index != -1) {
-        _taches[index] = tacheModifiee;
-      }
-    });
-  }
-
-  void _supprimerTache(String id) {
-    final index = _taches.indexWhere((t) => t.id == id);
-    if (index == -1) return;
-
-    final supprimee = _taches[index];
-    setState(() {
-      _taches.removeAt(index);
-      if (_idTacheSelectionnee == id) {
-        _idTacheSelectionnee = null;
-      }
-    });
-
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Tâche « ${supprimee.titre} » supprimée'),
-        action: SnackBarAction(
-          label: 'Annuler',
-          onPressed: () {
-            if (!mounted) return;
-            setState(() {
-              final position = index.clamp(0, _taches.length);
-              _taches.insert(position, supprimee);
-              _idTacheSelectionnee = supprimee.id;
-            });
-          },
-        ),
-      ),
-    );
-  }
-
-  Future<void> _ouvrirFormulaireCreation() async {
-    final nouvelleTache = await Navigator.of(context).push<Tache>(
-      MaterialPageRoute(
-        builder: (_) => EcranFormulaire(dateReference: _aujourdhui),
-      ),
-    );
-
-    if (nouvelleTache != null && mounted) {
-      _ajouterTache(nouvelleTache);
+  Future<void> _supprimerDepuisPanneau(BuildContext context, String id) async {
+    final erreur = await context.read<TachesViewModel>().supprimerTache(id);
+    if (erreur != null && context.mounted) {
+      _afficherErreur(context, erreur);
     }
   }
 
-  Future<void> _ouvrirDetailMobile(Tache tache) async {
-    await Navigator.of(context).push(
+  Future<void> _ouvrirFormulaireCreation(
+    BuildContext context,
+    DateTime dateRef,
+  ) async {
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => EcranDetail(
-          tache: tache,
-          aujourdhui: _aujourdhui,
-          onBasculerFait: () => _basculerTache(tache.id),
-          onModifier: _modifierTache,
-          onSupprimer: _supprimerTache,
-        ),
+        builder: (_) => EcranFormulaire(dateReference: dateRef),
       ),
     );
   }
 
-  Future<void> _ouvrirModification(Tache tache) async {
-    final modifiee = await Navigator.of(context).push<Tache>(
+  Future<void> _ouvrirDetailMobile(
+    BuildContext context,
+    String idTache,
+    DateTime dateRef,
+  ) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => EcranDetail(idTache: idTache, aujourdhui: dateRef),
+      ),
+    );
+  }
+
+  Future<void> _ouvrirModification(
+    BuildContext context,
+    Tache tache,
+    DateTime dateRef,
+  ) async {
+    await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) =>
-            EcranFormulaire(tacheExistante: tache, dateReference: _aujourdhui),
+            EcranFormulaire(tacheExistante: tache, dateReference: dateRef),
       ),
     );
-
-    if (modifiee != null && mounted) {
-      _modifierTache(modifiee);
-    }
   }
 
-  List<Tache> get _tachesFiltrees {
-    return switch (_filtreActif) {
-      FiltreTaches.toutes => List<Tache>.from(_taches),
-      FiltreTaches.aFaire => _taches.where((t) => !t.faite).toList(),
-      FiltreTaches.faites => _taches.where((t) => t.faite).toList(),
-    };
-  }
-
-  String get _messageListeVide => switch (_filtreActif) {
+  String _messageFiltreVide(FiltreTaches filtre) => switch (filtre) {
     FiltreTaches.toutes => 'Aucune tâche',
     FiltreTaches.aFaire => 'Aucune tâche à faire',
     FiltreTaches.faites => 'Aucune tâche faite',
   };
 
-  Widget _construireListe(bool estGrandEcran) {
-    final base = _tachesFiltrees;
+  Widget _construireVueVide(BuildContext context, String message) {
+    return RefreshIndicator(
+      onRefresh: () => context.read<TachesViewModel>().charger(),
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.task_alt,
+                      size: 64,
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      message,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _construireListeDonnees(
+    BuildContext context,
+    TachesViewModel vm,
+    DateTime dateRef,
+    bool estGrandEcran,
+  ) {
+    final base = vm.tachesFiltrees;
 
     if (base.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.task_alt,
-                size: 64,
-                color: Theme.of(context).colorScheme.outline,
-              ),
-              const SizedBox(height: 16),
-              Text(
-                _messageListeVide,
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(color: Theme.of(context).colorScheme.outline),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
+      return _construireVueVide(context, _messageFiltreVide(vm.filtreActif));
+    }
+
+    if (vm.triActif == TriTaches.echeance) {
+      return RefreshIndicator(
+        onRefresh: () => context.read<TachesViewModel>().charger(),
+        child: _construireListeGroupeeParEcheance(
+          context,
+          vm,
+          base,
+          dateRef,
+          estGrandEcran,
         ),
       );
     }
 
-    if (_triActif == TriTaches.echeance) {
-      return _construireListeGroupeeParEcheance(base, estGrandEcran);
-    }
-
-    // Autres tris
     final listeTriee = List<Tache>.from(base);
-    switch (_triActif) {
+    switch (vm.triActif) {
       case TriTaches.priorite:
         listeTriee.sort((a, b) {
           final comp = b.priorite.index.compareTo(a.priorite.index);
@@ -221,19 +175,32 @@ class _EcranAccueilState extends State<EcranAccueil> {
         break;
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 88),
-      itemCount: listeTriee.length,
-      separatorBuilder: (_, _) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final tache = listeTriee[index];
-        return _construireTuileDismissible(tache, estGrandEcran);
-      },
+    return RefreshIndicator(
+      onRefresh: () => context.read<TachesViewModel>().charger(),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 88),
+        itemCount: listeTriee.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final tache = listeTriee[index];
+          return _construireTuileDismissible(
+            context,
+            vm,
+            tache,
+            dateRef,
+            estGrandEcran,
+          );
+        },
+      ),
     );
   }
 
   Widget _construireListeGroupeeParEcheance(
+    BuildContext context,
+    TachesViewModel vm,
     List<Tache> items,
+    DateTime dateRef,
     bool estGrandEcran,
   ) {
     final enRetard = <Tache>[];
@@ -242,7 +209,7 @@ class _EcranAccueilState extends State<EcranAccueil> {
     final sansEcheance = <Tache>[];
 
     for (final t in items) {
-      if (estEnRetard(t, aujourdhui: _aujourdhui)) {
+      if (estEnRetard(t, aujourdhui: dateRef)) {
         enRetard.add(t);
       } else {
         switch (t.echeance) {
@@ -256,7 +223,6 @@ class _EcranAccueilState extends State<EcranAccueil> {
       }
     }
 
-    // Tri interne des groupes
     enRetard.sort((a, b) {
       final da = (a.echeance as DatePrecise).date;
       final db = (b.echeance as DatePrecise).date;
@@ -287,6 +253,7 @@ class _EcranAccueilState extends State<EcranAccueil> {
     ];
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 88),
       children: [
         for (final section in sections)
@@ -306,7 +273,13 @@ class _EcranAccueilState extends State<EcranAccueil> {
               ),
             ),
             for (var i = 0; i < section.taches.length; i++) ...[
-              _construireTuileDismissible(section.taches[i], estGrandEcran),
+              _construireTuileDismissible(
+                context,
+                vm,
+                section.taches[i],
+                dateRef,
+                estGrandEcran,
+              ),
               if (i < section.taches.length - 1) const Divider(height: 1),
             ],
           ],
@@ -314,36 +287,45 @@ class _EcranAccueilState extends State<EcranAccueil> {
     );
   }
 
-  Widget _construireTuileDismissible(Tache tache, bool estGrandEcran) {
+  Widget _construireTuileDismissible(
+    BuildContext context,
+    TachesViewModel vm,
+    Tache tache,
+    DateTime dateRef,
+    bool estGrandEcran,
+  ) {
+    final enCours = vm.operationEnCours(tache.id);
+
     return Dismissible(
       key: ValueKey(tache.id),
-      direction: DismissDirection.endToStart,
+      direction: enCours ? DismissDirection.none : DismissDirection.endToStart,
       background: Container(
         color: Theme.of(context).colorScheme.error,
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: const Icon(Icons.delete, color: Colors.white),
       ),
-      onDismissed: (_) => _supprimerTache(tache.id),
+      confirmDismiss: (_) => _confirmerSuppressionListe(context, tache.id),
       child: TuileTache(
         tache: tache,
-        aujourdhui: _aujourdhui,
-        estSelectionnee: estGrandEcran && _idTacheSelectionnee == tache.id,
-        onBasculer: (_) => _basculerTache(tache.id),
+        aujourdhui: dateRef,
+        estSelectionnee: estGrandEcran && vm.idTacheSelectionnee == tache.id,
+        enCours: enCours,
+        onBasculer: (_) => _basculerTache(context, tache.id),
         onOuvrir: () {
           if (estGrandEcran) {
-            setState(() => _idTacheSelectionnee = tache.id);
+            context.read<TachesViewModel>().selectionnerTache(tache.id);
           } else {
-            _ouvrirDetailMobile(tache);
+            _ouvrirDetailMobile(context, tache.id, dateRef);
           }
         },
       ),
     );
   }
 
-  Widget _construireEnTeteFixe() {
-    final b = bilan(_taches);
-    final nbAFaire = b.total - b.faites;
+  Widget _construireEnTeteFixe(BuildContext context, TachesViewModel vm) {
+    final b = vm.bilanTaches;
+    final nbAFaire = vm.nombreAFaire;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -397,9 +379,9 @@ class _EcranAccueilState extends State<EcranAccueil> {
                     ),
                   )
                   .toList(),
-              selected: {_filtreActif},
+              selected: {vm.filtreActif},
               onSelectionChanged: (nouveauSet) {
-                setState(() => _filtreActif = nouveauSet.first);
+                context.read<TachesViewModel>().changerFiltre(nouveauSet.first);
               },
             ),
           ),
@@ -408,7 +390,12 @@ class _EcranAccueilState extends State<EcranAccueil> {
     );
   }
 
-  Widget _construirePanneauDetail(Tache? selectionnee) {
+  Widget _construirePanneauDetail(
+    BuildContext context,
+    TachesViewModel vm,
+    DateTime dateRef,
+  ) {
+    final selectionnee = vm.tacheSelectionnee;
     if (selectionnee == null) {
       return Center(
         child: Padding(
@@ -436,36 +423,94 @@ class _EcranAccueilState extends State<EcranAccueil> {
 
     return DetailTacheContenu(
       tache: selectionnee,
-      aujourdhui: _aujourdhui,
-      onBasculerFait: () => _basculerTache(selectionnee.id),
-      onModifier: () => _ouvrirModification(selectionnee),
-      onSupprimer: () => _supprimerTache(selectionnee.id),
+      aujourdhui: dateRef,
+      enCours: vm.operationEnCours(selectionnee.id),
+      onBasculerFait: () => _basculerTache(context, selectionnee.id),
+      onModifier: () => _ouvrirModification(context, selectionnee, dateRef),
+      onSupprimer: () => _supprimerDepuisPanneau(context, selectionnee.id),
+    );
+  }
+
+  Widget _construireContenuCharge(
+    BuildContext context,
+    TachesViewModel vm,
+    DateTime dateRef, {
+    required bool estVide,
+    required bool estGrandEcran,
+  }) {
+    final zoneListe = estVide
+        ? _construireVueVide(context, 'Aucune tâche')
+        : _construireListeDonnees(context, vm, dateRef, estGrandEcran);
+
+    if (estGrandEcran) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 380,
+            child: Column(
+              children: [
+                _construireEnTeteFixe(context, vm),
+                Expanded(child: zoneListe),
+              ],
+            ),
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(child: _construirePanneauDetail(context, vm, dateRef)),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        _construireEnTeteFixe(context, vm),
+        Expanded(child: zoneListe),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final dateRef = aujourdhui ?? DateTime.now();
+    final vm = context.watch<TachesViewModel>();
+    final etat = vm.etat;
+    final peutAjouter = etat is EtatDonnees || etat is EtatVide;
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final estGrandEcran = constraints.maxWidth >= 840;
-
-        Tache? tacheSelectionnee;
-        if (_idTacheSelectionnee != null) {
-          final index = _taches.indexWhere((t) => t.id == _idTacheSelectionnee);
-          if (index != -1) {
-            tacheSelectionnee = _taches[index];
-          }
-        }
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('Mes tâches'),
             actions: [
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Rafraîchir',
+                onPressed: etat is EtatChargement
+                    ? null
+                    : () => context.read<TachesViewModel>().charger(),
+              ),
+              IconButton(
+                icon: Icon(
+                  vm.modeOptimiste ? Icons.bolt : Icons.bolt_outlined,
+                  color: vm.modeOptimiste
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                tooltip: vm.modeOptimiste
+                    ? 'Coche optimiste activée (E2)'
+                    : 'Activer la coche optimiste (E2)',
+                onPressed: () => context
+                    .read<TachesViewModel>()
+                    .changerModeOptimiste(!vm.modeOptimiste),
+              ),
               PopupMenuButton<TriTaches>(
                 icon: const Icon(Icons.sort),
                 tooltip: 'Trier la liste',
-                initialValue: _triActif,
-                onSelected: (tri) => setState(() => _triActif = tri),
+                initialValue: vm.triActif,
+                onSelected: (tri) =>
+                    context.read<TachesViewModel>().changerTri(tri),
                 itemBuilder: (context) => TriTaches.values
                     .map(
                       (t) => PopupMenuItem<TriTaches>(
@@ -475,7 +520,7 @@ class _EcranAccueilState extends State<EcranAccueil> {
                           children: [
                             SizedBox(
                               width: 20,
-                              child: _triActif == t
+                              child: vm.triActif == t
                                   ? const Icon(Icons.check, size: 18)
                                   : null,
                             ),
@@ -494,38 +539,120 @@ class _EcranAccueilState extends State<EcranAccueil> {
               ),
             ],
           ),
-          body: estGrandEcran
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: 380,
-                      child: Column(
-                        children: [
-                          _construireEnTeteFixe(),
-                          Expanded(child: _construireListe(true)),
-                        ],
-                      ),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(
-                      child: _construirePanneauDetail(tacheSelectionnee),
-                    ),
-                  ],
+          // Traitement exhaustif des quatre états scellés (B2) :
+          body: switch (etat) {
+            EtatChargement(
+              :final estReessai,
+              :final numeroReessai,
+              :final totalReessais,
+            ) =>
+              _VueChargement(
+                estReessai: estReessai,
+                numeroReessai: numeroReessai,
+                totalReessais: totalReessais,
+              ),
+            EtatErreur(:final message) => _VueErreur(
+              message: message,
+              onReessayer: () => context.read<TachesViewModel>().charger(),
+            ),
+            EtatVide() => _construireContenuCharge(
+              context,
+              vm,
+              dateRef,
+              estVide: true,
+              estGrandEcran: estGrandEcran,
+            ),
+            EtatDonnees() => _construireContenuCharge(
+              context,
+              vm,
+              dateRef,
+              estVide: false,
+              estGrandEcran: estGrandEcran,
+            ),
+          },
+          floatingActionButton: peutAjouter
+              ? FloatingActionButton.extended(
+                  onPressed: vm.creationEnCours
+                      ? null
+                      : () => _ouvrirFormulaireCreation(context, dateRef),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Ajouter'),
                 )
-              : Column(
-                  children: [
-                    _construireEnTeteFixe(),
-                    Expanded(child: _construireListe(false)),
-                  ],
-                ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: _ouvrirFormulaireCreation,
-            icon: const Icon(Icons.add),
-            label: const Text('Ajouter'),
-          ),
+              : null,
         );
       },
+    );
+  }
+}
+
+class _VueChargement extends StatelessWidget {
+  const _VueChargement({
+    required this.estReessai,
+    required this.numeroReessai,
+    required this.totalReessais,
+  });
+
+  final bool estReessai;
+  final int numeroReessai;
+  final int totalReessais;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            if (estReessai) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Nouvelle tentative ($numeroReessai/$totalReessais)…',
+                style: Theme.of(context).textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VueErreur extends StatelessWidget {
+  const _VueErreur({required this.message, required this.onReessayer});
+
+  final String message;
+  final VoidCallback onReessayer;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.cloud_off_outlined,
+              size: 56,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              message,
+              style: Theme.of(context).textTheme.bodyLarge,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: onReessayer,
+              child: const Text('Réessayer'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

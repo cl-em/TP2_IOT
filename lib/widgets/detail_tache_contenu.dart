@@ -13,6 +13,7 @@ class DetailTacheContenu extends StatelessWidget {
     required this.onModifier,
     required this.onSupprimer,
     super.key,
+    this.enCours = false,
   });
 
   /// La tâche à afficher.
@@ -29,6 +30,9 @@ class DetailTacheContenu extends StatelessWidget {
 
   /// Action pour supprimer la tâche.
   final VoidCallback onSupprimer;
+
+  /// Indique si une opération réseau est en cours sur cette tâche.
+  final bool enCours;
 
   Color _couleurPriorite(BuildContext context, Priorite priorite) {
     return switch (priorite) {
@@ -212,12 +216,18 @@ class DetailTacheContenu extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     FilledButton.icon(
-                      onPressed: onBasculerFait,
-                      icon: Icon(
-                        tache.faite
-                            ? Icons.radio_button_unchecked
-                            : Icons.check_circle_outline,
-                      ),
+                      onPressed: enCours ? null : onBasculerFait,
+                      icon: enCours
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              tache.faite
+                                  ? Icons.radio_button_unchecked
+                                  : Icons.check_circle_outline,
+                            ),
                       label: Text(
                         tache.faite ? 'Marquer à faire' : 'Marquer comme faite',
                       ),
@@ -227,7 +237,7 @@ class DetailTacheContenu extends StatelessWidget {
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: onModifier,
+                            onPressed: enCours ? null : onModifier,
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
@@ -245,7 +255,7 @@ class DetailTacheContenu extends StatelessWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: onSupprimer,
+                            onPressed: enCours ? null : onSupprimer,
                             style: OutlinedButton.styleFrom(
                               foregroundColor: theme.colorScheme.error,
                               padding: const EdgeInsets.symmetric(

@@ -12,6 +12,7 @@ class TuileTache extends StatelessWidget {
     required this.onOuvrir,
     super.key,
     this.estSelectionnee = false,
+    this.enCours = false,
   });
 
   /// Tâche représentée par la tuile.
@@ -28,6 +29,9 @@ class TuileTache extends StatelessWidget {
 
   /// Indique si cette tuile est actuellement sélectionnée (mode grand écran).
   final bool estSelectionnee;
+
+  /// Indique si une requête réseau est en cours sur cette tâche.
+  final bool enCours;
 
   Color _couleurPriorite(BuildContext context, Priorite priorite) {
     return switch (priorite) {
@@ -52,7 +56,10 @@ class TuileTache extends StatelessWidget {
       child: ListTile(
         onTap: onOuvrir,
         selected: estSelectionnee,
-        leading: Checkbox(value: tache.faite, onChanged: onBasculer),
+        leading: Checkbox(
+          value: tache.faite,
+          onChanged: enCours ? null : onBasculer,
+        ),
         title: Row(
           children: [
             Container(
@@ -115,7 +122,13 @@ class TuileTache extends StatelessWidget {
             ),
           ],
         ),
-        trailing: const Icon(Icons.chevron_right, size: 20),
+        trailing: enCours
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.chevron_right, size: 20),
       ),
     );
   }

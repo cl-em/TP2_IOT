@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mes_taches/donnees/depot_taches.dart';
 import 'package:mes_taches/ecrans/ecran_detail.dart';
-import 'package:mes_taches/main.dart';
+import 'package:mes_taches/etat/taches_vm.dart';
 import 'package:mes_taches/modele/taches.dart';
 import 'package:mes_taches/widgets/detail_tache_contenu.dart';
 import 'package:mes_taches/widgets/tuile_tache.dart';
+import 'package:provider/provider.dart';
+
+import 'faux_depot.dart';
 
 void main() {
   final dateRef = DateTime(2026, 11, 21, 10, 0);
@@ -112,12 +116,13 @@ void main() {
     });
   });
 
-  group('Messages de liste vide (C3)', () {
+  group('Messages de liste vide (B2 & filtres)', () {
     testWidgets(
-      'affiche "Aucune tâche" si la collection est initialement vide',
+      'affiche "Aucune tâche" si le dépôt renvoie une collection vide',
       (tester) async {
+        final depot = FauxDepot(initiales: const []);
         await tester.pumpWidget(
-          MesTachesApp(tachesInitiales: const [], aujourdhui: dateRef),
+          construireApplicationTest(depot: depot, aujourdhui: dateRef),
         );
         await tester.pumpAndSettle();
 
@@ -129,13 +134,15 @@ void main() {
     testWidgets('affiche "Aucune tâche faite" quand aucune tâche n’est faite', (
       tester,
     ) async {
-      final taches = [
-        Tache(id: '1', titre: 'T1', faite: false),
-        Tache(id: '2', titre: 'T2', faite: false),
-      ];
+      final depot = FauxDepot(
+        initiales: [
+          Tache(id: '1', titre: 'T1', faite: false),
+          Tache(id: '2', titre: 'T2', faite: false),
+        ],
+      );
 
       await tester.pumpWidget(
-        MesTachesApp(tachesInitiales: taches, aujourdhui: dateRef),
+        construireApplicationTest(depot: depot, aujourdhui: dateRef),
       );
       await tester.pumpAndSettle();
 
@@ -148,10 +155,12 @@ void main() {
     testWidgets(
       'affiche "Aucune tâche à faire" quand toutes les tâches sont faites',
       (tester) async {
-        final taches = [Tache(id: '1', titre: 'T1', faite: true)];
+        final depot = FauxDepot(
+          initiales: [Tache(id: '1', titre: 'T1', faite: true)],
+        );
 
         await tester.pumpWidget(
-          MesTachesApp(tachesInitiales: taches, aujourdhui: dateRef),
+          construireApplicationTest(depot: depot, aujourdhui: dateRef),
         );
         await tester.pumpAndSettle();
 
@@ -163,30 +172,29 @@ void main() {
     );
   });
 
-  group('Tris de la liste (G3)', () {
+  group('Tris de la liste', () {
     testWidgets('le tri par Titre classe les tâches par ordre alphabétique', (
       tester,
     ) async {
-      final taches = [
-        Tache(id: '1', titre: 'Zoulou'),
-        Tache(id: '2', titre: 'Alpha'),
-        Tache(id: '3', titre: 'Bravo'),
-      ];
+      final depot = FauxDepot(
+        initiales: [
+          Tache(id: '1', titre: 'Zoulou'),
+          Tache(id: '2', titre: 'Alpha'),
+          Tache(id: '3', titre: 'Bravo'),
+        ],
+      );
 
       await tester.pumpWidget(
-        MesTachesApp(tachesInitiales: taches, aujourdhui: dateRef),
+        construireApplicationTest(depot: depot, aujourdhui: dateRef),
       );
       await tester.pumpAndSettle();
 
-      // Ouvrir le menu de tri
       await tester.tap(find.byIcon(Icons.sort));
       await tester.pumpAndSettle();
 
-      // Choisir 'Titre'
       await tester.tap(find.text('Titre'));
       await tester.pumpAndSettle();
 
-      // Vérifier l'ordre des tuiles
       final tuiles = tester
           .widgetList<TuileTache>(find.byType(TuileTache))
           .toList();
@@ -200,14 +208,16 @@ void main() {
     testWidgets(
       'le tri par Priorité classe de la plus urgente (Haute) à la moins urgente (Basse)',
       (tester) async {
-        final taches = [
-          Tache(id: '1', titre: 'Basse', priorite: Priorite.basse),
-          Tache(id: '2', titre: 'Haute', priorite: Priorite.haute),
-          Tache(id: '3', titre: 'Normale', priorite: Priorite.normale),
-        ];
+        final depot = FauxDepot(
+          initiales: [
+            Tache(id: '1', titre: 'Basse', priorite: Priorite.basse),
+            Tache(id: '2', titre: 'Haute', priorite: Priorite.haute),
+            Tache(id: '3', titre: 'Normale', priorite: Priorite.normale),
+          ],
+        );
 
         await tester.pumpWidget(
-          MesTachesApp(tachesInitiales: taches, aujourdhui: dateRef),
+          construireApplicationTest(depot: depot, aujourdhui: dateRef),
         );
         await tester.pumpAndSettle();
 
@@ -229,31 +239,50 @@ void main() {
     );
   });
 
-  group('EcranDetail', () {
-    testWidgets('le bouton de suppression appelle le callback onSupprimer', (
-      tester,
-    ) async {
-      var supprimeId = '';
-      final t = Tache(id: 't_del', titre: 'À supprimer');
+  group('EcranDetail avec source de vérité partagée', () {
+    testWidgets(
+      'le bouton de suppression appelle le dépôt et ferme l’écran de détail après confirmation',
+      (tester) async {
+        final t = Tache(id: 't_del', titre: 'À supprimer');
+        final depot = FauxDepot(initiales: [t]);
+        final vm = TachesViewModel(depot: depot, maxReessais: 0);
+        await vm.charger();
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: EcranDetail(
-            tache: t,
-            aujourdhui: dateRef,
-            onBasculerFait: () {},
-            onModifier: (_) {},
-            onSupprimer: (id) => supprimeId = id,
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              Provider<DepotTaches>.value(value: depot),
+              ChangeNotifierProvider<TachesViewModel>.value(value: vm),
+            ],
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            EcranDetail(idTache: 't_del', aujourdhui: dateRef),
+                      ),
+                    ),
+                    child: const Text('Ouvrir'),
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
 
-      // Cliquer sur l'icône poubelle dans l'AppBar
-      await tester.tap(find.byIcon(Icons.delete_outline).first);
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Ouvrir'));
+        await tester.pumpAndSettle();
+        expect(find.text('Détail de la tâche'), findsOneWidget);
 
-      expect(supprimeId, 't_del');
-    });
+        await tester.tap(find.byIcon(Icons.delete_outline).first);
+        await tester.pumpAndSettle();
+
+        expect(depot.appelsSuppression, 1);
+        expect(vm.taches, isEmpty);
+        expect(find.text('Détail de la tâche'), findsNothing);
+      },
+    );
   });
 }
